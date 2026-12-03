@@ -25,11 +25,14 @@ def collect_hits(rows, dictionary, latest, budget):
     return compact,{side:len(available) for side,available in lane_data.items()}
 
 
-def retrieve(intent, edition, frame, live):
+def retrieve(intent, edition, frame, live, shown=frozenset()):
     versions = {intent.edition,edition.number,live.edition}
     if len(versions)!=1 or intent.stamp!=edition.stamp:
         raise Problem('RETRIEVAL_VERSION_CHANGED',status=409)
     rows = [edition.rows[name] for name in sorted(edition.rows)
             if visible_listing(edition.rows[name],frame.actor,frame.at,live.states.get(name))]
-    found,sizes = collect_hits(rows,intent,edition,max(16,frame.size*4))
+    # Follow-up receipts have already consumed part of the candidate budget: widen
+    # the per-lane cap so later eligible listings are not truncated before ranking.
+    budget = max(16, frame.size*4) + len(shown)
+    found,sizes = collect_hits(rows,intent,edition,budget)
     return Retrieval(edition.number,edition.stamp,found,len(rows),sizes)

@@ -2,7 +2,7 @@ from collections import Counter
 
 
 class Disposition:
-    def __init__(self, frame, query, retrieved, decided):
+    def __init__(self, frame, query, retrieved, decided, shown=frozenset()):
         self.route_size = frame.size
         self.visits = []
         self.denials = Counter()
@@ -13,12 +13,21 @@ class Disposition:
         self.total = len(retrieved.hits)
         self.population = retrieved.pool_size
         self.approved = len(decided.allowed)
+        self.shown = shown
+        self.repeated = 0
         for blocked in decided.withheld:
             self.denials[blocked.reason] += 1
         if self.approved+sum(self.denials.values()) != self.total:
             raise RuntimeError('disposition count changed during publication')
-        for position,item in enumerate(decided.allowed[:self.route_size],1):
+        for item in decided.allowed:
             entity = item.hit.row
+            if (entity['key'], entity['revision']) in shown:
+                # An already displayed trial-lay version never occupies a slot again.
+                self.repeated += 1
+                continue
+            if len(self.visits) >= self.route_size:
+                continue
+            position = len(self.visits) + 1
             self.bag.update(item.hit.overlap)
             self.visits.append({'rank':position,'key':entity['key'],'label':entity['label'],
                                 'details':dict(item.details),'revision':entity['revision'],
@@ -28,11 +37,12 @@ class Disposition:
     def metrics(self):
         ratio = len(self.bag & self.query_terms)/len(self.query_terms) if self.query_terms else 0.0
         return {'eligible':self.approved,'considered':self.total,'query_coverage':ratio,
-                'indexed':self.population,'withheld':sum(self.denials.values()),'rendered':len(self.visits)}
+                'indexed':self.population,'withheld':sum(self.denials.values()),'rendered':len(self.visits),
+                'already_shown':self.repeated}
 
 
-def compile_result(frame, query, retrieved, decided):
-    checklist = Disposition(frame, query, retrieved, decided)
+def compile_result(frame, query, retrieved, decided, shown=frozenset()):
+    checklist = Disposition(frame, query, retrieved, decided, shown)
     return checklist.visits, checklist.denials, checklist.metrics()
 
 
@@ -43,17 +53,18 @@ from .contracts import Receipt
 from ..primitives import Problem
 
 
-def render(frame, terms, retrieval, policy):
+def render(frame, terms, retrieval, policy, shown=frozenset()):
     if terms.edition != policy.edition or retrieval.edition != terms.edition:
         raise Problem('RECEIPT_VERSION_MISMATCH', status=409)
-    entries, reasons, metrics = compile_result(frame, terms, retrieval, policy)
+    entries, reasons, metrics = compile_result(frame, terms, retrieval, policy, shown)
     receipt = {'status':'matched' if entries else 'insufficient_evidence', 'operation':'find-swatch',
                'rows':entries, 'metrics':metrics, 'filters':dict(sorted(reasons.items())),
                'query':{'effective':terms.changed,'follows_context':terms.carried,
                         'changes':[asdict(span) for span in terms.rewrites]},
                'business_checks':policy.review,'retrieval_paths':retrieval.route_counts, 'versions':{'terms':terms.edition,'index':retrieval.edition,
                    'policy':policy.edition,'receipt':policy.edition},
-               'business_result':operational_view(entries,reasons,terms), 'branch_release': branch_release(entries,metrics)}
+               'business_result':operational_view(entries,reasons,terms), 'branch_release': branch_release(entries,metrics),
+               'conversation':{'follows':frame.follows,'shown_versions':len(shown),'returned_new':len(entries)}}
     return Receipt(policy.edition, terms.stamp, policy.signal_head, frame.request, receipt)
 
 

@@ -30,12 +30,13 @@ def calculate(conn, catalog, owner, message):
     if frame.follows and owner.name == 'anonymous':
         raise Problem('CONVERSATION_REQUIRES_IDENTITY',status=401)
     incoming = results.previous(conn,identity,frame.follows)
+    shown = results.shown_versions(conn,identity,frame.follows) if frame.follows else frozenset()
     replayed, payload_stamp = results.guard(conn,identity,frame.request,message)
     market_status = signals.snapshot(conn,catalog,frame.at)
     rewritten = language.prepare(frame,catalog,incoming)
-    eligible = finder.retrieve(rewritten,catalog,frame,market_status)
+    eligible = finder.retrieve(rewritten,catalog,frame,market_status,shown)
     choices = review.decide(eligible,market_status,frame,rewritten)
-    return results.issue(conn,replayed,identity,payload_stamp,frame,rewritten,eligible,choices)
+    return results.issue(conn,replayed,identity,payload_stamp,frame,rewritten,eligible,choices,shown)
 
 
 class Desk:
